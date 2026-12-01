@@ -1634,6 +1634,9 @@ renderFerry();
 #wind-badge:empty{display:none}
 .wb-d{color:#94a3b8;font-size:11px}
 .wb-h{color:#64748b;font-size:10px;margin-top:2px}
+#wind-base{position:absolute;right:10px;top:98px;z-index:900;background:rgba(7,26,53,.92);color:#e2e8f0;padding:9px 11px}
+#wind-toast{position:absolute;left:50%;bottom:34px;transform:translateX(-50%);z-index:950;background:rgba(7,26,53,.94);border:1px solid #1e3a5f;border-radius:20px;padding:7px 14px;font-family:monospace;font-size:12px;color:#e2e8f0;opacity:0;transition:opacity .25s;pointer-events:none;white-space:nowrap}
+.wind-pin-l{position:absolute;left:17px;top:-3px;white-space:nowrap;font:700 12px monospace;color:#fff;text-shadow:0 0 3px #000,0 0 3px #000,0 0 5px #000}
 #wind-msg{display:none;position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);z-index:950;background:rgba(7,26,53,.94);border:1px solid #1e3a5f;border-radius:12px;padding:16px 18px;text-align:center;font-family:monospace;font-size:13px;color:#e2e8f0;max-width:84%;line-height:1.6}
 #wind-ctl{flex-shrink:0;background:linear-gradient(180deg,#071a35,#020c1b);border-top:1px solid #1e3a5f;padding:10px 14px calc(10px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:9px}
 .wc-row{display:flex;align-items:center;gap:10px}
@@ -1656,6 +1659,8 @@ renderFerry();
     <div id="wind-map"></div>
     <div id="wind-badge"></div>
     <div id="wind-msg"></div>
+    <button id="wind-base" class="wc-chip" aria-label="Zamenjaj podlago karte">🗺️ Karta</button>
+    <div id="wind-toast"></div>
   </div>
   <div id="wind-ctl">
     <div class="wc-row">
@@ -1691,6 +1696,14 @@ var el={}, pinEl=null, probeEl=null, lut=[], bcol=[];
 var reduce=false;
 try{reduce=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;}catch(e){}
 if(reduce)partsOn=false;
+var BASES=[
+  {name:'Karta',url:'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',o:{subdomains:'abc',maxZoom:19,attribution:'© OpenStreetMap'},dim:0.62},
+  {name:'Teren',url:'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',o:{subdomains:'abc',maxZoom:17,attribution:'© OpenTopoMap'},dim:0.66},
+  {name:'Satelit',url:'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',o:{maxZoom:19,attribution:'Esri'},dim:0.85},
+  {name:'Temna',url:'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',o:{subdomains:'abcd',maxZoom:19,attribution:'© OSM · © CARTO'},dim:1}
+];
+var baseIdx=0, baseLayer=null, tileOk=0, tileErr=0, baseTried=0;
+try{var sv=parseInt(localStorage.getItem('wind_base'),10);if(sv>=0&&sv<BASES.length)baseIdx=sv;}catch(e){}
 
 /* barvna lestvica (vozli) */
 var STOPS=[[0,[96,140,255]],[3,[80,200,230]],[6,[90,220,140]],[10,[200,230,90]],[15,[255,200,70]],[20,[255,143,63]],[25,[255,90,79]],[30,[230,79,180]],[40,[201,163,255]]];
@@ -1804,7 +1817,7 @@ function applyTime(){
     var s=Math.sqrt(u*u+v*v);
     fu[c]=u;fv[c]=v;fs[c]=s;
     var col=lut[Math.min(80,(s*2)|0)],o=c*4;
-    d[o]=col[0];d[o+1]=col[1];d[o+2]=col[2];d[o+3]=heatOn?Math.min(120,20+s*6):0;
+    d[o]=col[0];d[o+1]=col[1];d[o+2]=col[2];d[o+3]=heatOn?Math.min(100,14+s*5):0;
   }
   ctxH.putImageData(img,0,0);
   updateBadge();updateTimeLabel();
@@ -1865,7 +1878,7 @@ function startLoop(){if(!raf){last=0;raf=requestAnimationFrame(loop);}}
 function placeMarkers(){
   if(!map)return;
   try{
-    if(pinEl&&typeof selLoc!=='undefined'){var p=map.latLngToContainerPoint([selLoc.lat,selLoc.lon]);pinEl.style.transform='translate('+(p.x-6)+'px,'+(p.y-6)+'px)';}
+    if(pinEl&&typeof selLoc!=='undefined'){var p=map.latLngToContainerPoint([selLoc.lat,selLoc.lon]);pinEl.style.transform='translate('+(p.x-6)+'px,'+(p.y-6)+'px)';var lb=pinEl.firstChild;if(lb&&lb.textContent!==selLoc.name)lb.textContent=selLoc.name;}
     if(probeEl){
       if(probe){var q=map.latLngToContainerPoint([probe.lat,probe.lon]);probeEl.style.display='block';probeEl.style.transform='translate('+(q.x-9)+'px,'+(q.y-9)+'px)';}
       else probeEl.style.display='none';
@@ -1922,18 +1935,41 @@ function loadLeaflet(cb){
   s.onerror=function(){showMsg('⚠️ Karte ni mogoče naložiti.<br><span class="wb-d">Preveri internetno povezavo.</span>',true);};
   document.head.appendChild(s);
 }
+function setBase(i,auto){
+  if(!map)return;
+  baseIdx=((i%BASES.length)+BASES.length)%BASES.length;
+  var b=BASES[baseIdx];
+  if(baseLayer){try{map.removeLayer(baseLayer);}catch(e){}}
+  tileOk=0;tileErr=0;
+  baseLayer=L.tileLayer(b.url,b.o);
+  baseLayer.on('tileload',function(){tileOk++;});
+  baseLayer.on('tileerror',function(){
+    tileErr++;
+    if(!tileOk&&tileErr===6&&baseTried<BASES.length-1){baseTried++;toast('Podlaga se ne nalaga, preklapljam …');setBase(baseIdx+1,true);}
+  });
+  baseLayer.addTo(map);
+  try{map.getPane('tilePane').style.filter=b.dim<1?'brightness('+b.dim+') saturate(0.9)':'none';}catch(e){}
+  if(el.base)el.base.textContent='🗺️ '+b.name;
+  if(!auto){baseTried=0;try{localStorage.setItem('wind_base',String(baseIdx));}catch(e){}}
+}
+var toastT=0;
+function toast(msg){
+  var m=$('wind-toast');if(!m)return;
+  m.textContent=msg;m.style.opacity='1';
+  clearTimeout(toastT);toastT=setTimeout(function(){m.style.opacity='0';},1800);
+}
 function initMap(){
   var host=$('wind-map');
   var c=(typeof selLoc!=='undefined'&&inGrid(selLoc.lat,selLoc.lon))?[selLoc.lat,selLoc.lon]:[44.0,15.4];
   map=L.map(host,{center:c,zoom:7,minZoom:6,maxZoom:10,zoomControl:false,attributionControl:true,maxBounds:[[40.2,10.6],[47.4,21.2]],maxBoundsViscosity:0.8});
   L.control.zoom({position:'topright'}).addTo(map);
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{subdomains:'abcd',maxZoom:19,detectRetina:true,
-    attribution:'© OSM · © CARTO · <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo.com</a>'}).addTo(map);
+  map.attributionControl.addAttribution('veter: <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo.com</a>');
+  setBase(baseIdx,true);
   var cont=map.getContainer();
   cvH=document.createElement('canvas');cvH.className='wind-cv wind-heat';cont.appendChild(cvH);
   cvP=document.createElement('canvas');cvP.className='wind-cv wind-part';cont.appendChild(cvP);
   ctxH=cvH.getContext('2d');ctxP=cvP.getContext('2d');
-  pinEl=document.createElement('div');pinEl.className='wind-pin';cont.appendChild(pinEl);
+  pinEl=document.createElement('div');pinEl.className='wind-pin';pinEl.appendChild(document.createElement('span')).className='wind-pin-l';cont.appendChild(pinEl);
   probeEl=document.createElement('div');probeEl.className='wind-probe';probeEl.style.display='none';cont.appendChild(probeEl);
   var stop=function(){moving=true;if(ctxP)ctxP.clearRect(0,0,W,H);if(cvH)cvH.style.opacity='0';};
   var go=function(){moving=false;map.invalidateSize();buildField();applyTime();resetParticles();if(cvH)cvH.style.opacity='1';};
@@ -1990,12 +2026,13 @@ function windClose(){
 
 /* ── upravljanje ─────────────────────────────────────────────────── */
 function init(){
-  el={sub:$('wind-sub'),badge:$('wind-badge'),msg:$('wind-msg'),play:$('wind-play'),slider:$('wind-slider'),time:$('wind-time'),legend:$('wind-legend')};
+  el={base:$('wind-base'),sub:$('wind-sub'),badge:$('wind-badge'),msg:$('wind-msg'),play:$('wind-play'),slider:$('wind-slider'),time:$('wind-time'),legend:$('wind-legend')};
   if(!el.slider||!el.play||!$('wind-map'))return false;
   var stops=STOPS.map(function(s){return 'rgb('+s[1].map(Math.round).join(',')+') '+(s[0]/40*100)+'%';}).join(',');
   el.legend.innerHTML='<div class="wl-bar" style="background:linear-gradient(90deg,'+stops+')"></div><div class="wl-lab"><span>0</span><span>10</span><span>20</span><span>30</span><span>40+ vozlov</span></div>';
   el.slider.addEventListener('input',function(){t=parseFloat(el.slider.value)||0;if(data)applyTime();});
   el.play.addEventListener('click',function(){playing=!playing;el.play.textContent=playing?'⏸':'▶';el.play.setAttribute('aria-label',playing?'Ustavi':'Predvajaj');});
+  if(el.base){el.base.textContent='🗺️ '+BASES[baseIdx].name;el.base.addEventListener('click',function(){if(!map)return;setBase(baseIdx+1,false);toast('Podlaga: '+BASES[baseIdx].name);});}
   var now=$('wind-now');
   if(now)now.addEventListener('click',function(){if(!isToday())return;t=Math.round(nowHour()*4)/4;if(t>23.75)t=23.75;el.slider.value=t;playing=false;el.play.textContent='▶';if(data)applyTime();});
   var hb=$('wind-heat-btn');

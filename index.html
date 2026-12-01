@@ -312,15 +312,13 @@ button{cursor:pointer;font-family:inherit}button:focus{outline:none}a{color:#38b
   </div>
 
   <div id="v-t">
-        
-    </div
-
 
     <div class="wcard">
       <div class="clbl">⛅ Vreme &amp; Morje <span id="w-loc-lbl" style="color:#64748b;font-size:11px;float:right;font-family:monospace;text-transform:none;letter-spacing:0"></span></div>
       <div id="w-content"><div style="text-align:center;color:#334155;font-size:11px;padding:16px;letter-spacing:2px">⟳ NALAGANJE...</div></div>
       <div id="w-strip" style="margin-top:10px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none"></div>
       <button class="smb" onclick="openWF()" style="margin-top:8px"><div class="smb-l"><span>🗓️</span><span>Pokaži več — 10-dnevna napoved</span></div><span style="font-size:18px;color:#60a5fa">›</span></button>
+      <button class="smb" onclick="O('ov-wind')"><div class="smb-l"><span>🌬️</span><span>Karta vetra — animacija</span></div><span style="font-size:18px;color:#60a5fa">›</span></button>
     </div>
 
     <div class="card">
@@ -1623,5 +1621,405 @@ renderFerry();
     </div>
   </div>
 </div>
+<style>
+/* Karta vetra */
+#ov-wind .ovl-body{padding:0;overflow:hidden;position:relative;display:block;min-height:0}
+#wind-map{position:absolute;top:0;left:0;right:0;bottom:0;background:#0a1628}
+.wind-cv{position:absolute;left:0;top:0;pointer-events:none}
+.wind-heat{z-index:410;transition:opacity .15s}
+.wind-part{z-index:420}
+.wind-pin{position:absolute;left:0;top:0;width:12px;height:12px;border-radius:50%;background:#fff;border:2px solid #0a1628;box-shadow:0 0 0 2px rgba(255,255,255,.55);pointer-events:none;z-index:430}
+.wind-probe{position:absolute;left:0;top:0;width:18px;height:18px;border-radius:50%;border:2px solid #fbbf24;box-shadow:0 0 0 2px rgba(0,0,0,.5);pointer-events:none;z-index:430}
+#wind-badge{position:absolute;left:10px;top:10px;z-index:900;max-width:calc(100% - 64px);background:rgba(7,26,53,.9);border:1px solid #1e3a5f;border-radius:10px;padding:7px 10px;font-family:monospace;font-size:12px;color:#e2e8f0;line-height:1.55;cursor:pointer}
+#wind-badge:empty{display:none}
+.wb-d{color:#94a3b8;font-size:11px}
+.wb-h{color:#64748b;font-size:10px;margin-top:2px}
+#wind-msg{display:none;position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);z-index:950;background:rgba(7,26,53,.94);border:1px solid #1e3a5f;border-radius:12px;padding:16px 18px;text-align:center;font-family:monospace;font-size:13px;color:#e2e8f0;max-width:84%;line-height:1.6}
+#wind-ctl{flex-shrink:0;background:linear-gradient(180deg,#071a35,#020c1b);border-top:1px solid #1e3a5f;padding:10px 14px calc(10px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:9px}
+.wc-row{display:flex;align-items:center;gap:10px}
+.wc-btn{width:42px;height:42px;border-radius:50%;background:linear-gradient(135deg,#1d4ed8,#1e40af);border:1px solid #3b82f6;color:#fff;font-size:16px;flex-shrink:0;cursor:pointer}
+#wind-slider{flex:1;min-width:0;accent-color:#3b82f6;height:28px}
+#wind-time{font-family:monospace;font-size:13px;color:#e2e8f0;min-width:88px;text-align:right}
+#wind-legend{flex:1;min-width:0}
+.wl-bar{height:8px;border-radius:4px}
+.wl-lab{display:flex;justify-content:space-between;font-size:10px;color:#94a3b8;font-family:monospace;margin-top:3px}
+.wc-chip{background:#0a1628;border:1px solid #1e3a5f;color:#94a3b8;border-radius:8px;padding:8px 12px;font-size:11px;font-family:monospace;flex-shrink:0;cursor:pointer}
+.wc-chip.on{background:#1d4ed8;border-color:#3b82f6;color:#fff}
+</style>
+<!-- KARTA VETRA -->
+<div id="ov-wind" class="ovl">
+  <div class="ovl-hdr">
+    <div style="flex:1;min-width:0"><div class="ovl-ttl">🌬️ Veter na Jadranu</div><div class="ovl-sub" id="wind-sub">—</div></div>
+    <button class="cls-btn" onclick="Z('ov-wind')">✕ Zapri</button>
+  </div>
+  <div class="ovl-body">
+    <div id="wind-map"></div>
+    <div id="wind-badge"></div>
+    <div id="wind-msg"></div>
+  </div>
+  <div id="wind-ctl">
+    <div class="wc-row">
+      <button id="wind-play" class="wc-btn" aria-label="Predvajaj">▶</button>
+      <input id="wind-slider" type="range" min="0" max="23.75" step="0.25" value="12" aria-label="Ura v dnevu">
+      <div id="wind-time">12:00</div>
+    </div>
+    <div class="wc-row">
+      <div id="wind-legend"></div>
+      <button id="wind-now" class="wc-chip" aria-label="Skoči na trenutni čas">Zdaj</button>
+      <button id="wind-heat-btn" class="wc-chip on" aria-label="Barve vetra">Barve</button>
+    </div>
+  </div>
+</div>
+<script>
+/* ── Karta vetra (animirana) ─────────────────────────────────────────
+   Podatki: Open-Meteo (brezplačen API), mreža točk čez Jadran.
+   Samostojen modul: ne spreminja obstoječih funkcij, le ovije O() in Z(). */
+(function(){
+'use strict';
+try{
+
+var G={lat0:41.0,dlat:0.6,nlat:11,lon0:12.6,dlon:0.6,nlon:12};
+var NPT=G.nlat*G.nlon, S=6, NB=12, TTL=30*60*1000;
+var cache={}, map=null, cvP=null, cvH=null, ctxP=null, ctxH=null;
+var W=0,H=0,dpr=1,cols=0,rows=0;
+var i0=null,wxa=null,wya=null,valid=null,fu=null,fv=null,fs=null;
+var data=null, gu=new Float32Array(NPT), gv=new Float32Array(NPT), gg=new Float32Array(NPT);
+var t=12, playing=false, isOpen=false, raf=0, last=0, moving=false, heatOn=true, partsOn=true;
+var probe=null, gen=0, frames=0, tick=0, dateStr='', needsCenter=true;
+var px=null,py=null,pa=null,pl=null,NP=0, bx0=null,bx1=null,by0=null,by1=null, bn=new Int32Array(NB);
+var el={}, pinEl=null, probeEl=null, lut=[], bcol=[];
+var reduce=false;
+try{reduce=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;}catch(e){}
+if(reduce)partsOn=false;
+
+/* barvna lestvica (vozli) */
+var STOPS=[[0,[96,140,255]],[3,[80,200,230]],[6,[90,220,140]],[10,[200,230,90]],[15,[255,200,70]],[20,[255,143,63]],[25,[255,90,79]],[30,[230,79,180]],[40,[201,163,255]]];
+function ramp(s){
+  if(s<=0)return STOPS[0][1];
+  for(var i=1;i<STOPS.length;i++){
+    if(s<=STOPS[i][0]){var a=STOPS[i-1],b=STOPS[i],f=(s-a[0])/(b[0]-a[0]);
+      return [a[1][0]+(b[1][0]-a[1][0])*f,a[1][1]+(b[1][1]-a[1][1])*f,a[1][2]+(b[1][2]-a[1][2])*f];}
+  }
+  return STOPS[STOPS.length-1][1];
+}
+for(var q=0;q<=80;q++)lut.push(ramp(q/2));
+for(var b=0;b<NB;b++){var c=ramp(b*3+1.5);bcol.push('rgba('+Math.round(c[0])+','+Math.round(c[1])+','+Math.round(c[2])+',0.95)');}
+
+function beaufort(k){var th=[1,4,7,11,17,22,28,34,41,48,56,64];for(var i=0;i<th.length;i++)if(k<th[i])return i;return 12;}
+function $(id){return document.getElementById(id);}
+function pad(n){return (n<10?'0':'')+n;}
+function dirTxt(d){return typeof wDir==='function'?wDir(d):Math.round(d)+'°';}
+function arrTxt(d){return typeof wArr==='function'?wArr(d):'';}
+
+/* ── podatki ─────────────────────────────────────────────────────── */
+function timeout(ms){return new Promise(function(_,rej){setTimeout(function(){rej(new Error('Časovna omejitev'));},ms);});}
+function fetchWind(d){
+  var c=cache[d];
+  if(c&&Date.now()-c.ts<TTL)return Promise.resolve(c);
+  var lats=[],lons=[];
+  for(var i=0;i<G.nlat;i++)for(var j=0;j<G.nlon;j++){lats.push((G.lat0+i*G.dlat).toFixed(2));lons.push((G.lon0+j*G.dlon).toFixed(2));}
+  var url='https://api.open-meteo.com/v1/forecast?latitude='+lats.join(',')+'&longitude='+lons.join(',')+
+    '&hourly=wind_speed_10m,wind_direction_10m,wind_gusts_10m&wind_speed_unit=kn&timezone=Europe%2FZagreb&start_date='+d+'&end_date='+d;
+  return Promise.race([fetch(url),timeout(25000)]).then(function(r){
+    return r.json().catch(function(){return {};}).then(function(j){
+      if(!r.ok){var e=new Error((j&&j.reason)?j.reason:('HTTP '+r.status));e.http=r.status;throw e;}
+      return j;
+    });
+  }).then(function(json){
+    var arr=Array.isArray(json)?json:[json];
+    if(arr.length!==NPT)throw new Error('Nepričakovan odgovor strežnika');
+    var U=[],V=[],Gu=[],bad=0;
+    for(var h=0;h<24;h++){U.push(new Float32Array(NPT));V.push(new Float32Array(NPT));Gu.push(new Float32Array(NPT));}
+    for(var k=0;k<NPT;k++){
+      var hr=arr[k]&&arr[k].hourly;
+      if(!hr||!hr.wind_speed_10m||hr.wind_speed_10m.length<24)throw new Error('Za ta datum ni podatkov o vetru');
+      for(var hh=0;hh<24;hh++){
+        var sp=hr.wind_speed_10m[hh],dr=hr.wind_direction_10m[hh],gs=hr.wind_gusts_10m?hr.wind_gusts_10m[hh]:sp;
+        if(sp==null||dr==null){bad++;sp=0;dr=0;}
+        if(gs==null)gs=sp;
+        var rad=dr*Math.PI/180;
+        U[hh][k]=-sp*Math.sin(rad);V[hh][k]=-sp*Math.cos(rad);Gu[hh][k]=gs;
+      }
+    }
+    if(bad>NPT*24*0.5)throw new Error('Za ta datum ni podatkov o vetru');
+    var out={U:U,V:V,G:Gu,ts:Date.now()};
+    cache[d]=out;return out;
+  });
+}
+
+function gridAt(){
+  if(!data)return;
+  var h0=Math.max(0,Math.min(23,Math.floor(t))),h1=Math.min(23,h0+1),f=h0===23?0:t-h0;
+  for(var k=0;k<NPT;k++){
+    gu[k]=data.U[h0][k]*(1-f)+data.U[h1][k]*f;
+    gv[k]=data.V[h0][k]*(1-f)+data.V[h1][k]*f;
+    gg[k]=data.G[h0][k]*(1-f)+data.G[h1][k]*f;
+  }
+}
+function sample(lat,lon){
+  var fi=(lat-G.lat0)/G.dlat,fj=(lon-G.lon0)/G.dlon;
+  if(!(fi>=0&&fj>=0&&fi<=G.nlat-1&&fj<=G.nlon-1))return null;
+  var i=Math.min(G.nlat-2,Math.floor(fi)),j=Math.min(G.nlon-2,Math.floor(fj)),wy=fi-i,wx=fj-j,k=i*G.nlon+j,nl=G.nlon;
+  function bl(a){return (a[k]*(1-wx)+a[k+1]*wx)*(1-wy)+(a[k+nl]*(1-wx)+a[k+nl+1]*wx)*wy;}
+  var u=bl(gu),v=bl(gv),g=bl(gg),sp=Math.sqrt(u*u+v*v);
+  return {u:u,v:v,g:Math.max(g,sp),sp:sp,dir:(Math.atan2(-u,-v)*180/Math.PI+360)%360};
+}
+
+/* ── polje na zaslonu ────────────────────────────────────────────── */
+function buildField(){
+  if(!map||!cvP)return;
+  var c=map.getContainer();W=c.clientWidth;H=c.clientHeight;
+  if(!W||!H)return;
+  dpr=Math.min(2,window.devicePixelRatio||1);
+  cols=Math.ceil(W/S);rows=Math.ceil(H/S);
+  var n=cols*rows;
+  i0=new Int32Array(n);wxa=new Float32Array(n);wya=new Float32Array(n);valid=new Uint8Array(n);
+  fu=new Float32Array(n);fv=new Float32Array(n);fs=new Float32Array(n);
+  for(var y=0;y<rows;y++)for(var x=0;x<cols;x++){
+    var ll=map.containerPointToLatLng([(x+0.5)*S,(y+0.5)*S]),ci=y*cols+x;
+    var fi=(ll.lat-G.lat0)/G.dlat,fj=(ll.lng-G.lon0)/G.dlon;
+    if(!(fi>=0&&fj>=0&&fi<=G.nlat-1&&fj<=G.nlon-1))continue;
+    var i=Math.min(G.nlat-2,Math.floor(fi)),j=Math.min(G.nlon-2,Math.floor(fj));
+    i0[ci]=i*G.nlon+j;wya[ci]=fi-i;wxa[ci]=fj-j;valid[ci]=1;
+  }
+  cvP.width=Math.round(W*dpr);cvP.height=Math.round(H*dpr);
+  cvP.style.width=W+'px';cvP.style.height=H+'px';
+  ctxP.setTransform(dpr,0,0,dpr,0,0);
+  cvH.width=cols;cvH.height=rows;
+  cvH.style.width=(cols*S)+'px';cvH.style.height=(rows*S)+'px';
+  NP=Math.max(500,Math.min(2600,Math.round(W*H/230)));
+  px=new Float32Array(NP);py=new Float32Array(NP);pa=new Float32Array(NP);pl=new Float32Array(NP);
+  bx0=new Float32Array(NB*NP);bx1=new Float32Array(NB*NP);by0=new Float32Array(NB*NP);by1=new Float32Array(NB*NP);
+  placeMarkers();
+}
+function applyTime(){
+  if(!data||!cols)return;
+  gridAt();
+  var img=ctxH.createImageData(cols,rows),d=img.data,nl=G.nlon,n=cols*rows;
+  for(var c=0;c<n;c++){
+    if(!valid[c]){fu[c]=0;fv[c]=0;fs[c]=0;continue;}
+    var k=i0[c],wx=wxa[c],wy=wya[c];
+    var u=(gu[k]*(1-wx)+gu[k+1]*wx)*(1-wy)+(gu[k+nl]*(1-wx)+gu[k+nl+1]*wx)*wy;
+    var v=(gv[k]*(1-wx)+gv[k+1]*wx)*(1-wy)+(gv[k+nl]*(1-wx)+gv[k+nl+1]*wx)*wy;
+    var s=Math.sqrt(u*u+v*v);
+    fu[c]=u;fv[c]=v;fs[c]=s;
+    var col=lut[Math.min(80,(s*2)|0)],o=c*4;
+    d[o]=col[0];d[o+1]=col[1];d[o+2]=col[2];d[o+3]=heatOn?Math.min(120,20+s*6):0;
+  }
+  ctxH.putImageData(img,0,0);
+  updateBadge();updateTimeLabel();
+}
+
+/* ── delci ───────────────────────────────────────────────────────── */
+function respawn(p,initial){
+  for(var a=0;a<12;a++){
+    var x=Math.random()*W,y=Math.random()*H,cx=(x/S)|0,cy=(y/S)|0;
+    if(cx<cols&&cy<rows){var c=cy*cols+cx;if(valid[c]&&fs[c]>0.3){
+      px[p]=x;py[p]=y;pl[p]=50+Math.random()*90;pa[p]=initial?Math.random()*pl[p]:0;return;}}
+  }
+  px[p]=-1;py[p]=-1;pa[p]=0;pl[p]=1;
+}
+function resetParticles(){
+  if(!NP||!valid)return;
+  for(var p=0;p<NP;p++)respawn(p,true);
+  if(ctxP)ctxP.clearRect(0,0,W,H);
+}
+function step(dt){
+  var k=0.085*dt;
+  ctxP.globalCompositeOperation='destination-out';
+  ctxP.fillStyle='rgba(0,0,0,0.11)';
+  ctxP.fillRect(0,0,W,H);
+  ctxP.globalCompositeOperation='source-over';
+  for(var b=0;b<NB;b++)bn[b]=0;
+  for(var p=0;p<NP;p++){
+    var x=px[p],y=py[p],cx=(x/S)|0,cy=(y/S)|0;
+    if(x<0||y<0||cx>=cols||cy>=rows||pa[p]>=pl[p]){respawn(p,false);continue;}
+    var c=cy*cols+cx;
+    if(!valid[c]){respawn(p,false);continue;}
+    var nx=x+fu[c]*k,ny=y-fv[c]*k,bk=Math.min(NB-1,(fs[c]/3)|0),qi=bk*NP+bn[bk]++;
+    bx0[qi]=x;by0[qi]=y;bx1[qi]=nx;by1[qi]=ny;
+    px[p]=nx;py[p]=ny;pa[p]+=dt;
+  }
+  ctxP.lineWidth=1.4;ctxP.lineCap='round';
+  for(var bb=0;bb<NB;bb++){
+    var cnt=bn[bb];if(!cnt)continue;
+    ctxP.strokeStyle=bcol[bb];ctxP.beginPath();
+    for(var j=0;j<cnt;j++){var q2=bb*NP+j;ctxP.moveTo(bx0[q2],by0[q2]);ctxP.lineTo(bx1[q2],by1[q2]);}
+    ctxP.stroke();
+  }
+}
+function loop(ts){
+  if(!isOpen){raf=0;return;}
+  raf=requestAnimationFrame(loop);
+  var dt=last?Math.min(3,(ts-last)/16.667):1;last=ts;
+  if(playing&&data){
+    t+=0.022*dt;if(t>=23.75)t=0;
+    el.slider.value=t;
+    if((tick++&1)===0)applyTime();
+  }
+  if(!moving&&data&&partsOn&&valid){frames++;step(dt);}
+}
+function startLoop(){if(!raf){last=0;raf=requestAnimationFrame(loop);}}
+
+/* ── oznake in značka ────────────────────────────────────────────── */
+function placeMarkers(){
+  if(!map)return;
+  try{
+    if(pinEl&&typeof selLoc!=='undefined'){var p=map.latLngToContainerPoint([selLoc.lat,selLoc.lon]);pinEl.style.transform='translate('+(p.x-6)+'px,'+(p.y-6)+'px)';}
+    if(probeEl){
+      if(probe){var q=map.latLngToContainerPoint([probe.lat,probe.lon]);probeEl.style.display='block';probeEl.style.transform='translate('+(q.x-9)+'px,'+(q.y-9)+'px)';}
+      else probeEl.style.display='none';
+    }
+  }catch(e){}
+}
+function windLine(icon,name,sp){
+  if(!sp)return '<div class="wb-l"><span>'+icon+' '+name+'</span> <span class="wb-d">zunaj območja podatkov</span></div>';
+  var kn=Math.round(sp.sp),c=ramp(sp.sp),col='rgb('+Math.round(c[0])+','+Math.round(c[1])+','+Math.round(c[2])+')';
+  return '<div class="wb-l"><span>'+icon+' '+name+'</span> <b style="color:'+col+'">'+kn+' kn</b> <span class="wb-d">'+dirTxt(sp.dir)+' '+arrTxt(sp.dir)+' · '+beaufort(sp.sp)+' Bft · sunki '+Math.round(sp.g)+'</span></div>';
+}
+function updateBadge(){
+  if(!el.badge||!data)return;
+  var html='';
+  if(typeof selLoc!=='undefined')html+=windLine('📍',selLoc.name,sample(selLoc.lat,selLoc.lon));
+  if(probe)html+=windLine('🎯',probe.lat.toFixed(2)+'°N '+probe.lon.toFixed(2)+'°E',sample(probe.lat,probe.lon));
+  else html+='<div class="wb-h">Tapni na karto za veter v poljubni točki</div>';
+  el.badge.innerHTML=html;
+}
+function nowHour(){
+  try{
+    var p=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Zagreb',hour:'2-digit',minute:'2-digit',hour12:false}).formatToParts(new Date());
+    var h=0,m=0;p.forEach(function(x){if(x.type==='hour')h=parseInt(x.value,10)%24;if(x.type==='minute')m=parseInt(x.value,10);});
+    return h+m/60;
+  }catch(e){var d=new Date();return d.getHours()+d.getMinutes()/60;}
+}
+function isToday(){var d=new Date();d.setHours(0,0,0,0);return typeof selDate!=='undefined'&&selDate.getTime()===d.getTime();}
+function updateTimeLabel(){
+  var q=Math.round(t*4)/4,h=Math.floor(q),m=Math.round((q-h)*60);
+  var txt=pad(h)+':'+pad(m);
+  if(isToday()&&Math.abs(t-nowHour())<0.3)txt+=' · zdaj';
+  el.time.textContent=txt;
+}
+function showMsg(html,retry){
+  el.msg.innerHTML=html+(retry?'<br><button class="wc-chip on" id="wind-retry">Poskusi znova</button>':'');
+  el.msg.style.display='block';
+  if(retry){var b=$('wind-retry');if(b)b.onclick=function(){load();};}
+}
+function hideMsg(){el.msg.style.display='none';}
+
+/* ── odpiranje / zapiranje ───────────────────────────────────────── */
+function setSub(){
+  if(!el.sub||typeof selDate==='undefined')return;
+  var s=(typeof WD!=='undefined'?WD[selDate.getDay()]+', ':'')+selDate.getDate()+'. '+(typeof MN!=='undefined'?MN[selDate.getMonth()]:(selDate.getMonth()+1))+' '+selDate.getFullYear();
+  if(typeof selLoc!=='undefined')s+=' · '+selLoc.name;
+  el.sub.textContent=s;
+}
+function inGrid(lat,lon){return lat>=G.lat0&&lat<=G.lat0+G.dlat*(G.nlat-1)&&lon>=G.lon0&&lon<=G.lon0+G.dlon*(G.nlon-1);}
+function loadLeaflet(cb){
+  if(window.L){cb();return;}
+  var s=document.createElement('script');
+  s.src='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js';
+  s.onload=cb;
+  s.onerror=function(){showMsg('⚠️ Karte ni mogoče naložiti.<br><span class="wb-d">Preveri internetno povezavo.</span>',true);};
+  document.head.appendChild(s);
+}
+function initMap(){
+  var host=$('wind-map');
+  var c=(typeof selLoc!=='undefined'&&inGrid(selLoc.lat,selLoc.lon))?[selLoc.lat,selLoc.lon]:[44.0,15.4];
+  map=L.map(host,{center:c,zoom:7,minZoom:6,maxZoom:10,zoomControl:false,attributionControl:true,maxBounds:[[40.2,10.6],[47.4,21.2]],maxBoundsViscosity:0.8});
+  L.control.zoom({position:'topright'}).addTo(map);
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{subdomains:'abcd',maxZoom:19,detectRetina:true,
+    attribution:'© OSM · © CARTO · <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo.com</a>'}).addTo(map);
+  var cont=map.getContainer();
+  cvH=document.createElement('canvas');cvH.className='wind-cv wind-heat';cont.appendChild(cvH);
+  cvP=document.createElement('canvas');cvP.className='wind-cv wind-part';cont.appendChild(cvP);
+  ctxH=cvH.getContext('2d');ctxP=cvP.getContext('2d');
+  pinEl=document.createElement('div');pinEl.className='wind-pin';cont.appendChild(pinEl);
+  probeEl=document.createElement('div');probeEl.className='wind-probe';probeEl.style.display='none';cont.appendChild(probeEl);
+  var stop=function(){moving=true;if(ctxP)ctxP.clearRect(0,0,W,H);if(cvH)cvH.style.opacity='0';};
+  var go=function(){moving=false;map.invalidateSize();buildField();applyTime();resetParticles();if(cvH)cvH.style.opacity='1';};
+  map.on('movestart zoomstart',stop);
+  map.on('moveend zoomend',go);
+  map.on('move zoom',placeMarkers);
+  map.on('resize',function(){buildField();applyTime();resetParticles();});
+  map.on('click',function(e){probe={lat:e.latlng.lat,lon:e.latlng.lng};placeMarkers();updateBadge();});
+}
+function load(){
+  var my=++gen;
+  hideMsg();
+  var today=new Date();today.setHours(0,0,0,0);
+  var diff=Math.round((selDate.getTime()-today.getTime())/86400000);
+  if(diff>15){data=null;showMsg('Napoved vetra je na voljo največ 15 dni vnaprej.');if(ctxP)ctxP.clearRect(0,0,W,H);return;}
+  dateStr=lD(selDate);
+  var c=cache[dateStr];
+  if(!(c&&Date.now()-c.ts<TTL))showMsg('⟳ Nalagam podatke o vetru…');
+  fetchWind(dateStr).then(function(res){
+    if(my!==gen||!isOpen)return;
+    data=res;hideMsg();
+    t=isToday()?Math.round(nowHour()*4)/4:12;
+    if(t>23.75)t=23.75;
+    el.slider.value=t;
+    buildField();applyTime();resetParticles();startLoop();
+  }).catch(function(e){
+    if(my!==gen)return;
+    data=null;
+    var why=(e&&e.http===400)?'Za ta datum ni podatkov o vetru.':(e&&e.http===429?'Presežena omejitev klicev. Poskusi čez minuto.':'Podatkov o vetru ni mogoče naložiti.');
+    showMsg('⚠️ '+why+'<br><span class="wb-d">'+(e&&e.message?String(e.message).slice(0,120):'')+'</span>',true);
+  });
+}
+function windOpen(){
+  isOpen=true;
+  setSub();probe=null;playing=false;el.play.textContent='▶';
+  var now=$('wind-now');if(now)now.style.display=isToday()?'':'none';
+  if(typeof selLoc!=='undefined'&&pinEl===null){}
+  loadLeaflet(function(){
+    if(!isOpen)return;
+    if(!map)initMap();
+    setTimeout(function(){
+      if(!isOpen||!map)return;
+      map.invalidateSize();
+      if(typeof selLoc!=='undefined'){var c=inGrid(selLoc.lat,selLoc.lon)?[selLoc.lat,selLoc.lon]:[44.0,15.4];map.setView(c,map.getZoom()<6?7:map.getZoom(),{animate:false});}
+      load();
+    },60);
+  });
+}
+function windClose(){
+  isOpen=false;playing=false;gen++;
+  if(raf){cancelAnimationFrame(raf);raf=0;}
+  if(ctxP&&W)ctxP.clearRect(0,0,W,H);
+}
+
+/* ── upravljanje ─────────────────────────────────────────────────── */
+function init(){
+  el={sub:$('wind-sub'),badge:$('wind-badge'),msg:$('wind-msg'),play:$('wind-play'),slider:$('wind-slider'),time:$('wind-time'),legend:$('wind-legend')};
+  if(!el.slider||!el.play||!$('wind-map'))return false;
+  var stops=STOPS.map(function(s){return 'rgb('+s[1].map(Math.round).join(',')+') '+(s[0]/40*100)+'%';}).join(',');
+  el.legend.innerHTML='<div class="wl-bar" style="background:linear-gradient(90deg,'+stops+')"></div><div class="wl-lab"><span>0</span><span>10</span><span>20</span><span>30</span><span>40+ vozlov</span></div>';
+  el.slider.addEventListener('input',function(){t=parseFloat(el.slider.value)||0;if(data)applyTime();});
+  el.play.addEventListener('click',function(){playing=!playing;el.play.textContent=playing?'⏸':'▶';el.play.setAttribute('aria-label',playing?'Ustavi':'Predvajaj');});
+  var now=$('wind-now');
+  if(now)now.addEventListener('click',function(){if(!isToday())return;t=Math.round(nowHour()*4)/4;if(t>23.75)t=23.75;el.slider.value=t;playing=false;el.play.textContent='▶';if(data)applyTime();});
+  var hb=$('wind-heat-btn');
+  if(hb){
+    hb.addEventListener('click',function(){heatOn=!heatOn;hb.classList.toggle('on',heatOn);if(data)applyTime();});
+    if(reduce){/* brez animacije delcev; barve ostanejo */}
+  }
+  el.badge.addEventListener('click',function(){if(probe){probe=null;placeMarkers();updateBadge();}});
+  window.addEventListener('resize',function(){if(isOpen&&map){map.invalidateSize();}});
+  document.addEventListener('keydown',function(e){if(e.key==='Escape'&&isOpen){Z('ov-wind');}});
+  return true;
+}
+
+if(init()){
+  var _O=window.O,_Z=window.Z;
+  if(typeof _O==='function'&&typeof _Z==='function'){
+    window.O=function(id){var r=_O.apply(this,arguments);if(id==='ov-wind'){try{windOpen();}catch(e){try{showMsg('⚠️ '+e.message);}catch(_){}}}return r;};
+    window.Z=function(id){var r=_Z.apply(this,arguments);if(id==='ov-wind'){try{windClose();}catch(e){}}return r;};
+  }
+  window.__wind={map:function(){return map;},frames:function(){return frames;},particles:function(){return NP;},open:function(){return isOpen;},t:function(){return t;}};
+}
+
+}catch(err){try{console.error('wind module:',err);}catch(_){}}
+})();
+</script>
 </body>
 </html>

@@ -292,6 +292,25 @@ button{cursor:pointer;font-family:inherit}button:focus{outline:none}a{color:#38b
     <button class="cfg-btn" onclick="O('ov-cfg')">⚙️</button>
   </div>
 
+  <div class="gps-card" id="gps-card">
+    <div id="gps-off" class="gps-row">
+      <span class="gps-ico">🧭</span>
+      <div class="gps-t"><b>Hitrost plovbe</b><span>GPS merilnik v vozlih</span></div>
+      <button id="gps-start" class="gps-btn">▶ Zaženi</button>
+    </div>
+    <div id="gps-on" style="display:none">
+      <div class="gps-num"><span id="gps-kn">—</span><small>kn</small></div>
+      <div class="gps-sub"><span id="gps-kmh"></span><span id="gps-wake"></span></div>
+      <div class="gps-grid">
+        <div><label>MAX</label><span id="gps-max">0.0 kn</span></div>
+        <div><label>SMER</label><span id="gps-hdg">—</span></div>
+        <div><label>GPS</label><span id="gps-acc">—</span></div>
+      </div>
+      <div class="gps-row2"><button id="gps-reset" class="gps-chip">↺ Ponastavi max</button><button id="gps-stop" class="gps-btn stop">■ Ustavi</button></div>
+    </div>
+    <div id="gps-msg"></div>
+  </div>
+
   <div class="loc-card">
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
       <div style="font-size:28px" id="loc-flag">🏝️</div>
@@ -2056,6 +2075,169 @@ if(init()){
 }
 
 }catch(err){try{console.error('wind module:',err);}catch(_){}}
+})();
+</script>
+<style>
+/* GPS merilnik hitrosti */
+.gps-card{background:linear-gradient(135deg,#0d1f38,#0a1628);border:1px solid #1e3a5f;border-radius:14px;padding:12px 14px;margin-bottom:12px}
+.gps-card.live{border-color:#3b82f6;box-shadow:0 0 0 1px rgba(59,130,246,.25)}
+.gps-row{display:flex;align-items:center;gap:10px}
+.gps-ico{font-size:26px}
+.gps-t{flex:1;min-width:0;display:flex;flex-direction:column}
+.gps-t b{font-size:14px;color:#e2e8f0;font-weight:600}
+.gps-t span{font-size:11px;color:#94a3b8;font-family:monospace}
+.gps-btn{background:linear-gradient(135deg,#1d4ed8,#1e40af);border:1px solid #3b82f6;color:#fff;border-radius:10px;padding:10px 14px;font-size:13px;font-family:monospace;cursor:pointer;flex-shrink:0}
+.gps-btn.stop{background:#3b1d24;border-color:#7f1d1d;color:#fca5a5}
+.gps-num{text-align:center;font-family:'Playfair Display',serif;color:#fff;line-height:1;padding-top:2px}
+.gps-num span{font-size:72px;font-weight:700;letter-spacing:-1px}
+.gps-num small{font-size:20px;color:#38bdf8;margin-left:6px;font-family:monospace}
+.gps-sub{text-align:center;color:#64748b;font-size:11px;font-family:monospace;margin:4px 0 10px;min-height:14px}
+.gps-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.gps-grid>div{background:#040e1c;border:1px solid #1e3a5f;border-radius:8px;padding:6px 4px;text-align:center}
+.gps-grid label{display:block;font-size:9px;color:#64748b;letter-spacing:1.5px;font-family:monospace}
+.gps-grid span{font-size:13px;color:#e2e8f0;font-family:monospace}
+.gps-row2{display:flex;gap:8px;margin-top:10px;justify-content:space-between;align-items:center}
+.gps-chip{background:#0a1628;border:1px solid #1e3a5f;color:#94a3b8;border-radius:8px;padding:9px 12px;font-size:12px;font-family:monospace;cursor:pointer}
+#gps-msg{text-align:center;font-size:11px;color:#fbbf24;font-family:monospace;margin-top:6px}
+#gps-msg:empty{display:none}
+</style>
+<script>
+/* ── GPS merilnik hitrosti (vozli) ─────────────────────────────────
+   Samostojen modul. Uporablja Geolocation API (zahteva HTTPS in dovoljenje).
+   Med merjenjem skuša ohraniti zaslon prižgan (Screen Wake Lock). */
+(function(){
+'use strict';
+try{
+
+var MS2KN=1.943844, STALE_MS=12000;
+var active=false, wid=null, lock=null, ema=null, maxKn=0, last=null, lastFixTs=0, shown=null, staleT=0;
+var el={};
+function $(id){return document.getElementById(id);}
+
+function hav(a,b){
+  var R=6371000,r=Math.PI/180,dLat=(b.lat-a.lat)*r,dLon=(b.lon-a.lon)*r;
+  var x=Math.sin(dLat/2)*Math.sin(dLat/2)+Math.cos(a.lat*r)*Math.cos(b.lat*r)*Math.sin(dLon/2)*Math.sin(dLon/2);
+  return 2*R*Math.asin(Math.sqrt(x));
+}
+function bearing(a,b){
+  var r=Math.PI/180,y=Math.sin((b.lon-a.lon)*r)*Math.cos(b.lat*r);
+  var x=Math.cos(a.lat*r)*Math.sin(b.lat*r)-Math.sin(a.lat*r)*Math.cos(b.lat*r)*Math.cos((b.lon-a.lon)*r);
+  return (Math.atan2(y,x)/r+360)%360;
+}
+function pad3(n){n=Math.round(n)%360;return (n<10?'00':n<100?'0':'')+n;}
+
+function setMsg(t){el.msg.textContent=t||'';}
+function setUI(){
+  el.card.classList.toggle('live',active);
+  el.off.style.display=active?'none':'flex';
+  el.on.style.display=active?'block':'none';
+}
+function showIdle(){
+  shown=null;
+  el.kn.textContent='—';el.kmh.textContent='';
+  el.hdg.textContent='—';el.acc.textContent='—';el.acc.style.color='';
+}
+function render(kn,hdg,acc){
+  shown=kn;
+  el.kn.textContent=kn.toFixed(1);
+  el.kmh.textContent='= '+(kn*1.852).toFixed(1)+' km/h';
+  el.max.textContent=maxKn.toFixed(1)+' kn';
+  if(hdg!=null){el.hdg.textContent=pad3(hdg)+'° '+(typeof wDir==='function'?wDir(hdg):'');}
+  if(acc!=null&&isFinite(acc)){
+    el.acc.textContent='±'+Math.round(acc)+' m';
+    el.acc.style.color=acc<=15?'#4ade80':acc<=40?'#fbbf24':'#f87171';
+  }
+}
+
+function onPos(p){
+  var c=p.coords,now=p.timestamp||Date.now(),v=null,hdg=null;
+  if(typeof c.speed==='number'&&isFinite(c.speed)&&c.speed>=0&&c.speed<60)v=c.speed;
+  if(typeof c.heading==='number'&&isFinite(c.heading))hdg=c.heading;
+  var cur={lat:c.latitude,lon:c.longitude,ts:now};
+  var acc=(typeof c.accuracy==='number'&&isFinite(c.accuracy))?c.accuracy:null;
+  lastFixTs=Date.now();
+  if(v===null){
+    /* naprava ne poroča hitrosti: izračun iz zaporednih lokacij */
+    if(!last){last=cur;setMsg('Čakam na drugi GPS signal …');return;}
+    var dt=(now-last.ts)/1000;
+    if(dt<1)return;
+    var d=hav(last,cur),thr=Math.max(3,Math.min(acc||10,30)*0.5);
+    if(hdg===null&&d>5)hdg=bearing(last,cur);
+    v=d<thr?0:d/dt;
+    last=cur;
+    if(v>=60){return;}                       /* GPS skok */
+  }else{
+    last=cur;
+  }
+  ema=(ema===null)?v:ema+0.5*(v-ema);
+  var kn=ema*MS2KN;
+  if(ema<0.15)kn=0;                           /* mirovanje / drift */
+  if(kn>maxKn&&(acc===null||acc<=50)&&kn>=0.5)maxKn=kn;
+  setMsg('');
+  render(kn,hdg,acc);
+}
+function onErr(e){
+  if(!e)return;
+  if(e.code===1){
+    stop();
+    setMsg('Dostop do lokacije je zavrnjen. V nastavitvah brskalnika dovoli lokacijo za to stran in poskusi znova.');
+  }else if(e.code===2){
+    setMsg('GPS signal ni na voljo. Počakaj ali se premakni na odprt prostor.');
+  }else{
+    setMsg('Čakam na GPS signal …');
+  }
+}
+
+/* zaslon naj ostane prižgan */
+function acquireLock(){
+  try{
+    if(navigator.wakeLock&&navigator.wakeLock.request){
+      navigator.wakeLock.request('screen').then(function(l){
+        lock=l;el.wake.textContent=' · 🔆 zaslon ostane prižgan';
+        l.addEventListener('release',function(){lock=null;el.wake.textContent='';});
+      }).catch(function(){});
+    }
+  }catch(e){}
+}
+function releaseLock(){try{if(lock)lock.release();}catch(e){}lock=null;el.wake.textContent='';}
+
+function start(){
+  if(!('geolocation' in navigator)||!navigator.geolocation){setMsg('Ta brskalnik ne podpira GPS.');return;}
+  if(active)return;
+  active=true;ema=null;last=null;maxKn=0;lastFixTs=Date.now();
+  setUI();showIdle();setMsg('Čakam na GPS signal …');
+  try{
+    wid=navigator.geolocation.watchPosition(onPos,onErr,{enableHighAccuracy:true,maximumAge:0,timeout:20000});
+  }catch(e){stop();setMsg('GPS ni mogoče zagnati.');return;}
+  acquireLock();
+  clearInterval(staleT);
+  staleT=setInterval(function(){
+    if(active&&Date.now()-lastFixTs>STALE_MS){showIdle();ema=null;last=null;setMsg('Ni GPS signala …');}
+  },2000);
+}
+function stop(){
+  try{if(wid!==null)navigator.geolocation.clearWatch(wid);}catch(e){}
+  wid=null;active=false;ema=null;last=null;
+  clearInterval(staleT);staleT=0;
+  releaseLock();setUI();
+}
+
+function init(){
+  el={card:$('gps-card'),off:$('gps-off'),on:$('gps-on'),kn:$('gps-kn'),kmh:$('gps-kmh'),max:$('gps-max'),hdg:$('gps-hdg'),acc:$('gps-acc'),msg:$('gps-msg'),wake:$('gps-wake')};
+  for(var k in el){if(!el[k])return false;}
+  $('gps-start').addEventListener('click',start);
+  $('gps-stop').addEventListener('click',function(){stop();setMsg('');});
+  $('gps-reset').addEventListener('click',function(){maxKn=0;el.max.textContent='0.0 kn';});
+  document.addEventListener('visibilitychange',function(){
+    if(active&&document.visibilityState==='visible'&&!lock)acquireLock();
+  });
+  return true;
+}
+if(init()){
+  window.__gps={active:function(){return active;},shown:function(){return shown;},maxKn:function(){return maxKn;},aged:function(ms){lastFixTs=Date.now()-ms;}};
+}
+
+}catch(err){try{console.error('gps module:',err);}catch(_){}}
 })();
 </script>
 </body>

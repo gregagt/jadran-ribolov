@@ -2699,6 +2699,14 @@ function parseAsc(t){
   var cs=h.cellsize||h.dx,x0=h.xllcorner!=null?h.xllcorner:h.xllcenter-cs/2,y0=h.yllcorner!=null?h.yllcorner:h.yllcenter-cs/2;
   return{w:h.ncols,h:h.nrows,rows:rows,x0:x0,ytop:y0+cs*h.nrows,csx:cs,csy:cs};
 }
+function blur(g,n){
+  for(var it=0;it<n;it++){var o=[];for(var y=0;y<g.h;y++){var row=new Array(g.w);for(var x=0;x<g.w;x++){
+    if(isNaN(g.rows[y][x])){row[x]=NaN;continue;}
+    var sm=0,wt=0;for(var dy=-1;dy<=1;dy++)for(var dx=-1;dx<=1;dx++){var yy=y+dy,xx=x+dx;if(yy<0||xx<0||yy>=g.h||xx>=g.w)continue;var v=g.rows[yy][xx];if(isNaN(v))continue;var w=(dx||dy)?1:2;sm+=v*w;wt+=w;}
+    row[x]=sm/wt;}o.push(row);}
+    g={w:g.w,h:g.h,rows:o,x0:g.x0,ytop:g.ytop,csx:g.csx,csy:g.csy};}
+  return g;
+}
 function upsample(g,k){
   var W=(g.w-1)*k+1,H=(g.h-1)*k+1,out=[];
   for(var y=0;y<H;y++){var gy=y/k,y1=Math.floor(gy),y2=Math.min(g.h-1,y1+1),fy=gy-y1,row=new Array(W);
@@ -2761,13 +2769,13 @@ function vecLoad(){
   var z=map.getZoom();
   if(z<10){if(vecGrp){map.removeLayer(vecGrp);vecGrp=null;}setStat('Plastnice: približaj karto (zoom 10 ali več)');return;}
   var b=map.getBounds().pad(0.15),w=b.getWest(),e=b.getEast(),s_=b.getSouth(),n=b.getNorth();
-  var cs=0.001;/* ~115 m */
+  var cs=0.0010417;/* izvorna ločljivost 1/960° */
   var cols=Math.min(260,Math.max(8,Math.round((e-w)/cs))),rows=Math.min(260,Math.max(8,Math.round((n-s_)/cs)));
   if(vecAbort){try{vecAbort.abort();}catch(_){}}
   var ab={c:0,abort:function(){ab.c=1;}};vecAbort=ab;
   vecFetch([w,s_,e,n],cols,rows,ab).then(function(grid){
     if(mode!=='depth')return;
-    var g=upsample(grid,3),lvs=levelsFor(z);
+    var g=upsample(blur(grid,2),4),lvs=levelsFor(z);
     if(!vecRen)vecRen=L.canvas({pane:'vecPane',padding:0.3});
     var grp=L.layerGroup(),labels=[];
     lvs.forEach(function(lv){

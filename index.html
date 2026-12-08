@@ -358,6 +358,9 @@ a.rowbtn{text-decoration:none}
 #wind-base{position:absolute;right:10px;top:104px;z-index:900;background:rgba(4,16,36,.94);color:var(--txt);padding:0 12px;min-height:42px;border-radius:12px;border:1px solid var(--line-2);font-size:13.5px;font-weight:700;display:inline-flex;align-items:center;gap:7px}
 #wind-toast{position:absolute;left:50%;bottom:34px;transform:translateX(-50%);z-index:950;background:rgba(4,16,36,.95);border:1px solid var(--line-2);border-radius:22px;padding:8px 16px;font-size:14px;font-weight:600;color:var(--txt);opacity:0;transition:opacity .25s;pointer-events:none;white-space:nowrap}
 
+#boat-bar{position:absolute;right:10px;top:154px;z-index:900;display:flex;flex-direction:column;gap:6px;align-items:flex-end}
+#boat-bar .wc-chip{background:rgba(4,16,36,.94);min-height:42px}
+#boat-bar .wc-chip.on{background:linear-gradient(135deg,#2563eb,#1d4ed8);border-color:#60a5fa;color:#fff}
 #lay-seg{display:flex;gap:6px}
 .lay-b{flex:1;min-height:44px;border-radius:12px;border:1px solid var(--line-2);background:rgba(255,255,255,.04);color:var(--txt-2);font-size:14px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;gap:6px}
 .lay-b.on{background:linear-gradient(135deg,#2563eb,#1d4ed8);border-color:#60a5fa;color:#fff}
@@ -1012,6 +1015,7 @@ a.rowbtn{text-decoration:none}
     <div id="wind-badge"></div>
     <div id="wind-msg"></div>
     <button id="wind-base" class="wc-chip" aria-label="Zamenjaj podlago karte"><svg class="ic" aria-hidden="true"><use href="#i-map"/></svg> Karta</button>
+    <div id="boat-bar"><button id="boat-on" class="wc-chip">Čoln: izklj.</button><button id="boat-trk" class="wc-chip">Sled: izklj.</button><button id="boat-ctr" class="wc-chip">Na čoln</button><button id="boat-clr" class="wc-chip">Briši sled</button></div>
     <div id="wind-toast"></div>
   </div>
   <div id="wind-ctl">
@@ -2160,7 +2164,7 @@ function setBase(i,auto){
   var b=BASES[baseIdx];
   if(baseLayer){try{map.removeLayer(baseLayer);}catch(e){}}
   tileOk=0;tileErr=0;
-  baseLayer=L.tileLayer(b.url,b.o);
+  baseLayer=L.tileLayer(b.url,Object.assign({},b.o,{maxNativeZoom:b.o.maxZoom,maxZoom:18}));
   baseLayer.on('tileload',function(){tileOk++;});
   baseLayer.on('tileerror',function(){
     tileErr++;
@@ -2180,7 +2184,7 @@ function toast(msg){
 function initMap(){
   var host=$('wind-map');
   var c=(typeof selLoc!=='undefined'&&inGrid(selLoc.lat,selLoc.lon))?[selLoc.lat,selLoc.lon]:[44.0,15.4];
-  map=L.map(host,{center:c,zoom:7,minZoom:6,maxZoom:10,zoomControl:false,attributionControl:true,maxBounds:[[40.2,10.6],[47.4,21.2]],maxBoundsViscosity:0.8});
+  map=L.map(host,{center:c,zoom:7,minZoom:6,maxZoom:18,zoomControl:false,attributionControl:true,maxBounds:[[40.2,10.6],[47.4,21.2]],maxBoundsViscosity:0.8});
   L.control.zoom({position:'topright'}).addTo(map);
   map.attributionControl.addAttribution('veter: <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo.com</a>');
   setBase(baseIdx,true);
@@ -2682,6 +2686,53 @@ window.O=function(id){var r=_O.apply(this,arguments);if(id==='ov-wind'){mode='wi
 window.Z=function(id){var r=_Z.apply(this,arguments);if(id==='ov-wind')stopPlay();return r;};
 window.__layers={mode:function(){return mode;},set:setMode,frames:function(){return rFrames.length;}};
 }catch(e){try{console.error('layers module:',e);}catch(_){}}
+})();
+</script>
+
+<script>
+(function(){
+try{
+var $=function(i){return document.getElementById(i);};
+var wid=0,on=false,trk=false,pts=[],last=null,mk=null,line=null,paneOk=false,centered=false,clrT=0;
+try{pts=JSON.parse(localStorage.getItem('boat_track')||'[]');if(!Array.isArray(pts))pts=[];}catch(e){pts=[];}
+function M(){return window.__wind&&window.__wind.map();}
+function toast(m){var t=$('wind-toast');if(!t)return;t.textContent=m;t.style.opacity='1';setTimeout(function(){t.style.opacity='0';},2600);}
+function save(){try{localStorage.setItem('boat_track',JSON.stringify(pts.slice(-5000)));}catch(e){}}
+function ui(){
+  $('boat-on').textContent='Čoln: '+(on?'vklj.':'izklj.');$('boat-on').classList.toggle('on',on);
+  $('boat-trk').textContent='Sled: '+(trk?'snemam':'izklj.')+(pts.length?' ('+pts.length+')':'');$('boat-trk').classList.toggle('on',trk);
+}
+function ensure(map){
+  if(!paneOk){paneOk=true;var e=map.createPane('boatPane');e.style.zIndex=430;e.style.pointerEvents='none';}
+  if(!line){line=L.polyline(pts.map(function(q){return[q[0],q[1]];}),{pane:'boatPane',color:'#f59e0b',weight:4,opacity:.95}).addTo(map);}
+}
+function hav(a,b){var R=6371000,r=Math.PI/180,dl=(b[0]-a[0])*r,dn=(b[1]-a[1])*r,x=Math.sin(dl/2)*Math.sin(dl/2)+Math.cos(a[0]*r)*Math.cos(b[0]*r)*Math.sin(dn/2)*Math.sin(dn/2);return 2*R*Math.asin(Math.sqrt(x));}
+function onPos(p){
+  var map=M();if(!map)return;ensure(map);
+  var c=[p.coords.latitude,p.coords.longitude],acc=p.coords.accuracy||0;
+  last=c;
+  if(!mk){mk=L.circleMarker(c,{pane:'boatPane',radius:9,color:'#fff',weight:3,fillColor:'#ef4444',fillOpacity:1}).addTo(map);}else mk.setLatLng(c);
+  if(!centered){centered=true;map.setView(c,Math.max(map.getZoom(),13),{animate:false});}
+  if(trk&&acc<=40){var l=pts[pts.length-1];if(!l||hav(l,c)>=8){pts.push([+c[0].toFixed(6),+c[1].toFixed(6)]);line.addLatLng(c);if(pts.length%10===0)save();ui();}}
+}
+function onErr(e){toast(e&&e.code===1?'GPS: dostop zavrnjen':'GPS: ni signala');if(e&&e.code===1)stop();}
+function start(){
+  if(!navigator.geolocation){toast('Naprava nima GPS');return;}
+  if(!M()){toast('Najprej počakaj, da se karta naloži');return;}
+  on=true;centered=false;wid=navigator.geolocation.watchPosition(onPos,onErr,{enableHighAccuracy:true,maximumAge:2000,timeout:20000});ui();
+}
+function stop(){on=false;if(wid){navigator.geolocation.clearWatch(wid);wid=0;}var map=M();if(mk&&map){map.removeLayer(mk);}mk=null;last=null;save();ui();}
+$('boat-on').addEventListener('click',function(){if(on)stop();else start();});
+$('boat-trk').addEventListener('click',function(){trk=!trk;if(trk&&!on)start();if(trk)toast('Snemanje sledi vklopljeno (aplikacija naj ostane odprta)');save();ui();});
+$('boat-ctr').addEventListener('click',function(){var map=M();if(!map)return;if(last)map.setView(last,Math.max(map.getZoom(),14));else toast(on?'Čakam na GPS …':'Vklopi prikaz čolna');});
+$('boat-clr').addEventListener('click',function(){
+  if(!pts.length){toast('Sled je prazna');return;}
+  if(!clrT){toast('Tapni še enkrat za brisanje sledi');this.textContent='Res briši?';var b=this;clrT=setTimeout(function(){clrT=0;b.textContent='Briši sled';},3000);return;}
+  clearTimeout(clrT);clrT=0;this.textContent='Briši sled';pts=[];save();if(line)line.setLatLngs([]);ui();toast('Sled izbrisana');
+});
+ui();
+window.__boat={on:function(){return on;},pts:function(){return pts.length;},fake:onPos};
+}catch(e){try{console.error('boat module:',e);}catch(_){}}
 })();
 </script>
 </body>

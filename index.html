@@ -1022,7 +1022,7 @@ a.rowbtn{text-decoration:none}
   <div id="wind-ctl">
     <div class="wc-row" id="lay-seg" role="group" aria-label="Vrsta karte"><button class="lay-b on" data-m="wind"><svg class="ic" aria-hidden="true"><use href="#i-wind"/></svg>Veter</button><button class="lay-b" data-m="radar"><svg class="ic" aria-hidden="true"><use href="#i-radar"/></svg>Radar</button><button class="lay-b" data-m="depth"><svg class="ic" aria-hidden="true"><use href="#i-waves"/></svg>Globine</button></div>
     <div id="radar-ctl" style="display:none"><div class="wc-row"><button id="radar-play" class="wc-btn" aria-label="Predvajaj"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg></button><input id="radar-slider" type="range" min="0" max="0" step="1" value="0" aria-label="Radar: čas"><div id="radar-time">—</div></div><div class="lay-note">Radar padavin · zadnji 2 uri · <a href="https://www.rainviewer.com" target="_blank" rel="noopener">Weather data by RainViewer</a></div></div>
-    <div id="depth-ctl" style="display:none"><div class="wc-row"><button id="depth-fill" class="wc-chip on">Barve</button><button id="depth-iso" class="wc-chip on">Plastnice</button><button id="depth-sea" class="wc-chip">Oznake (OpenSeaMap)</button><button id="depth-op" class="wc-chip">Prosojnost</button></div><div class="lay-note">Plastnice (5 m do 50 m, nato 10 m) se izračunajo iz EMODnet mreže ~115 m, glede na LAT; prikažejo se pri zoomu 10 ali več. <b>Samo orientacija — ni za navigacijo.</b> Pred ribolovom preveri s fishfinderjem.</div></div>
+    <div id="depth-ctl" style="display:none"><div class="wc-row"><button id="depth-fill" class="wc-chip on">Barve</button><button id="depth-iso" class="wc-chip on">Plastnice</button><button id="depth-sea" class="wc-chip">Oznake (OpenSeaMap)</button><button id="depth-op" class="wc-chip">Prosojnost</button></div><div class="lay-note" id="depth-diag" style="white-space:pre-wrap;word-break:break-all;color:var(--txt-3)"></div><div class="lay-note" id="depth-stat" style="color:#fde047"></div><div class="lay-note">Plastnice (5 m do 50 m, nato 10 m) se izračunajo iz EMODnet mreže ~115 m, glede na LAT; prikažejo se pri zoomu 10 ali več. <b>Samo orientacija — ni za navigacijo.</b> Pred ribolovom preveri s fishfinderjem.</div></div>
     <div class="wc-row">
       <button id="wind-play" class="wc-btn" aria-label="Predvajaj"><svg class="ic" aria-hidden="true"><use href="#i-play"/></svg></button>
       <input id="wind-slider" type="range" min="0" max="23.75" step="0.25" value="12" aria-label="Ura v dnevu">
@@ -2660,11 +2660,22 @@ function showRadar(map){
   }).catch(function(e){if(mode==='radar'){$('radar-time').textContent='napaka';toast('Radar ni dosegljiv: '+e.message);}});
 }
 /* globine */
-function wms(layer,pane,op,extra){return L.tileLayer.wms('https://ows.emodnet-bathymetry.eu/wms',Object.assign({layers:layer,format:'image/png',transparent:true,version:'1.3.0',pane:pane,opacity:op,attribution:'Globine: <a href="https://emodnet.ec.europa.eu/en/bathymetry" target="_blank" rel="noopener">EMODnet Bathymetry</a>'},extra||{}));}
+var wmsProxy=false;
+function guardW(layer,map){var ok=0,er=0,done=false;layer.on('tileload',function(){ok++;});layer.on('tileerror',function(){er++;if(!ok&&er===6&&!done){done=true;if(!wmsProxy){wmsProxy=true;toast('Barve: preklapljam na posrednika');showDepth(map);}else toast('Barve se ne nalagajo');}});}
+function wms(layer,pane,op,extra){return L.tileLayer.wms(wmsProxy?'/api/emodnet?svc=wms':'https://ows.emodnet-bathymetry.eu/wms',Object.assign({layers:layer,format:'image/png',transparent:true,version:'1.3.0',pane:pane,opacity:op,attribution:'Globine: <a href="https://emodnet.ec.europa.eu/en/bathymetry" target="_blank" rel="noopener">EMODnet Bathymetry</a>'},extra||{}));}
+function diag(map){
+  var b=map.getBounds(),bb=[b.getWest(),b.getSouth(),b.getEast(),b.getNorth()].join(','),out=[];
+  function T(name,url){return fetch(url).then(function(r){var ct=r.headers.get('content-type')||'';return r.text().then(function(t){var isImg=/image/.test(ct);out.push(name+': '+r.status+' '+ct.split(';')[0]+(isImg?' ('+t.length+' B)':' · '+t.replace(/\s+/g,' ').slice(0,160)));});}).catch(function(e){out.push(name+': '+(e&&e.message||e));});}
+  var st=$('depth-diag');if(st)st.textContent='Test strežnika …';
+  Promise.all([
+    T('WMS barve','https://ows.emodnet-bathymetry.eu/wms?service=WMS&version=1.1.1&request=GetMap&layers=emodnet:mean_multicolour&styles=&format=image/png&transparent=true&srs=EPSG:4326&bbox='+bb+'&width=256&height=256'),
+    T('WCS mreža','https://ows.emodnet-bathymetry.eu/wcs?service=WCS&version=1.0.0&request=GetCoverage&coverage=emodnet:mean&crs=EPSG:4326&bbox='+bb+'&width=40&height=40&format=ArcGrid')
+  ]).then(function(){var e=$('depth-diag');if(e)e.textContent=out.join('\n');});
+}
 function showDepth(map){
   rm(dLayer,map);rm(isoLayer,map);dLayer=null;
-  if($('depth-fill').classList.contains('on')){dLayer=wms('emodnet:mean_multicolour','depthPane',dOp);guard(dLayer,'Globine');dLayer.addTo(map);}
-  vecInit(map);
+  if($('depth-fill').classList.contains('on')){dLayer=wms('emodnet:mean_multicolour','depthPane',dOp);guardW(dLayer,map);dLayer.addTo(map);}
+  vecInit(map);diag(map);
   if($('depth-sea').classList.contains('on'))addSea(map);
 }
 function addSea(map){rm(seaLayer,map);seaLayer=L.tileLayer('https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png',{pane:'seaPane',minZoom:7,maxNativeZoom:17,maxZoom:18,attribution:'Oznake: © <a href="https://www.openseamap.org" target="_blank" rel="noopener">OpenSeaMap</a>'});seaLayer.addTo(map);}
@@ -2686,7 +2697,7 @@ function parseAsc(t){
   var nd=h.nodata_value!=null?h.nodata_value:-9999,rows=[];
   for(var r=0;r<h.nrows;r++){var ln=(L[i+r]||'').trim().split(/\s+/),row=new Array(h.ncols);for(var c=0;c<h.ncols;c++){var v=parseFloat(ln[c]);row[c]=(isNaN(v)||v===nd||v>=0)?NaN:-v;}rows.push(row);}
   var cs=h.cellsize||h.dx,x0=h.xllcorner!=null?h.xllcorner:h.xllcenter-cs/2,y0=h.yllcorner!=null?h.yllcorner:h.yllcenter-cs/2;
-  return{w:h.ncols,h:h.nrows,rows:rows,x0:x0,ytop:y0+cs*h.nrows,cs:cs};
+  return{w:h.ncols,h:h.nrows,rows:rows,x0:x0,ytop:y0+cs*h.nrows,csx:cs,csy:cs};
 }
 function upsample(g,k){
   var W=(g.w-1)*k+1,H=(g.h-1)*k+1,out=[];
@@ -2695,11 +2706,11 @@ function upsample(g,k){
       var a=g.rows[y1][x1],b=g.rows[y1][x2],c=g.rows[y2][x1],d=g.rows[y2][x2];
       row[x]=(isNaN(a)||isNaN(b)||isNaN(c)||isNaN(d))?NaN:(a*(1-fx)+b*fx)*(1-fy)+(c*(1-fx)+d*fx)*fy;}
     out.push(row);}
-  return{w:W,h:H,rows:out,x0:g.x0,ytop:g.ytop,cs:g.cs/k};
+  return{w:W,h:H,rows:out,x0:g.x0,ytop:g.ytop,csx:g.csx/k,csy:g.csy/k};
 }
 function contour(g,lv){
   var segs=[],R=g.rows;
-  function P(x,y,a,b,va,vb){var f=(lv-va)/(vb-va);return[g.ytop-(y+(b[1]-a[1])*f)*g.cs,g.x0+(x+(b[0]-a[0])*f)*g.cs];}
+  function P(x,y,a,b,va,vb){var f=(lv-va)/(vb-va);return[g.ytop-(y+(b[1]-a[1])*f)*g.csy,g.x0+(x+(b[0]-a[0])*f)*g.csx];}
   for(var y=0;y<g.h-1;y++)for(var x=0;x<g.w-1;x++){
     var v0=R[y][x],v1=R[y][x+1],v2=R[y+1][x+1],v3=R[y+1][x];
     if(isNaN(v0)||isNaN(v1)||isNaN(v2)||isNaN(v3))continue;
@@ -2712,19 +2723,47 @@ function contour(g,lv){
   }
   return segs;
 }
+
+function parseTiff(buf,bb,wanted){
+  var dv=new DataView(buf),le=dv.getUint16(0)===0x4949;
+  if(dv.getUint16(2,le)!==42)throw new Error('ni TIFF');
+  var ifd=dv.getUint32(4,le),n=dv.getUint16(ifd,le),T={};
+  function val(type,cnt,off){var sz={1:1,3:2,4:4,16:8}[type]||1,tot=sz*cnt,o=tot<=4?off:dv.getUint32(off,le),a=[];for(var i=0;i<cnt;i++){a.push(sz===1?dv.getUint8(o+i):sz===2?dv.getUint16(o+i*2,le):dv.getUint32(o+i*4,le));}return a;}
+  for(var i=0;i<n;i++){var e=ifd+2+i*12,tag=dv.getUint16(e,le),ty=dv.getUint16(e+2,le),cn=dv.getUint32(e+4,le);T[tag]=val(ty,cn,e+8);}
+  var W=T[256][0],H=T[257][0],bps=T[258][0],comp=(T[259]||[1])[0],fmt=(T[339]||[1])[0];
+  if(comp!==1)throw new Error('TIFF je stisnjen ('+comp+')');
+  var bytes=bps/8,rows=[],data=new Array(H);for(var y=0;y<H;y++)data[y]=new Array(W);
+  function rd(o){if(fmt===3)return bytes===4?dv.getFloat32(o,le):dv.getFloat64(o,le);if(fmt===2)return bytes===2?dv.getInt16(o,le):dv.getInt32(o,le);return bytes===2?dv.getUint16(o,le):bytes===1?dv.getUint8(o):dv.getUint32(o,le);}
+  if(T[324]){var tw=T[322][0],th=T[323][0],tpr=Math.ceil(W/tw);
+    T[324].forEach(function(off,k){var tx=(k%tpr)*tw,ty=Math.floor(k/tpr)*th;for(var yy=0;yy<th&&ty+yy<H;yy++)for(var xx=0;xx<tw&&tx+xx<W;xx++)data[ty+yy][tx+xx]=rd(off+(yy*tw+xx)*bytes);});}
+  else{var rps=(T[278]||[H])[0];T[273].forEach(function(off,k){for(var yy=0;yy<rps&&k*rps+yy<H;yy++)for(var xx=0;xx<W;xx++)data[k*rps+yy][xx]=rd(off+(yy*W+xx)*bytes);});}
+  for(var y2=0;y2<H;y2++)for(var x2=0;x2<W;x2++){var v=data[y2][x2];data[y2][x2]=(v==null||!isFinite(v)||v<-12000||v>=0)?NaN:-v;}
+  return{w:W,h:H,rows:data,x0:bb[0],ytop:bb[3],csx:(bb[2]-bb[0])/W,csy:(bb[3]-bb[1])/H};
+}
+function setStat(t){var e=$('depth-stat');if(e)e.textContent=t||'';}
+function vecFetch(bb,cols,rows,ab){
+  var P='service=WCS&version=1.0.0&request=GetCoverage&coverage=emodnet:mean&crs=EPSG:4326&bbox='+bb.join(',')+'&width='+cols+'&height='+rows+'&format=';
+  var A=function(r){return r.text().then(function(t){return parseAsc(t);});},G=function(r){return r.arrayBuffer().then(function(b){return parseTiff(b,bb);});};
+  var tries=[['ArcGrid (proxy)','/api/emodnet?svc=wcs&'+P+'ArcGrid',A],['GeoTIFF (proxy)','/api/emodnet?svc=wcs&'+P+'GeoTIFF',G],['ArcGrid','https://ows.emodnet-bathymetry.eu/wcs?'+P+'ArcGrid',A],['GeoTIFF','https://ows.emodnet-bathymetry.eu/wcs?'+P+'GeoTIFF',G]],errs=[];
+  function go(i){
+    if(i>=tries.length)return Promise.reject(new Error(errs.join(' · ')));
+    setStat('Plastnice: nalagam ('+tries[i][0]+') …');
+    return fetch(tries[i][1]).then(function(r){if(ab.c){var x=new Error('preklic');x.name='AbortError';throw x;}if(!r.ok)throw new Error(tries[i][0]+' HTTP '+r.status);return tries[i][2](r);}).catch(function(e){if(e&&e.name==='AbortError')throw e;errs.push(tries[i][0]+': '+(e&&e.message||e));return go(i+1);});
+  }
+  return go(0);
+}
 function vecLoad(){
   var map=M();if(!map||mode!=='depth'||!$('depth-iso').classList.contains('on'))return;
   var z=map.getZoom();
-  if(z<10){if(vecGrp){map.removeLayer(vecGrp);vecGrp=null;}toast('Približaj (zoom 10+) za plastnice');return;}
+  if(z<10){if(vecGrp){map.removeLayer(vecGrp);vecGrp=null;}setStat('Plastnice: približaj karto (zoom 10 ali več)');return;}
   var b=map.getBounds().pad(0.15),w=b.getWest(),e=b.getEast(),s_=b.getSouth(),n=b.getNorth();
   var cs=0.001;/* ~115 m */
   var cols=Math.min(260,Math.max(8,Math.round((e-w)/cs))),rows=Math.min(260,Math.max(8,Math.round((n-s_)/cs)));
-  var url='https://ows.emodnet-bathymetry.eu/wcs?service=WCS&version=1.0.0&request=GetCoverage&coverage=emodnet:mean&crs=EPSG:4326&bbox='+[w,s_,e,n].join(',')+'&width='+cols+'&height='+rows+'&format=ArcGrid';
   if(vecAbort){try{vecAbort.abort();}catch(_){}}
-  var ab=new AbortController();vecAbort=ab;
-  fetch(url,{signal:ab.signal}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.text();}).then(function(t){
+  var ab={c:0,abort:function(){ab.c=1;}};vecAbort=ab;
+  vecFetch([w,s_,e,n],cols,rows,ab).then(function(grid){
     if(mode!=='depth')return;
-    var g=upsample(parseAsc(t),3),lvs=levelsFor(z);
+    var g=upsample(grid,3),lvs=levelsFor(z);
     if(!vecRen)vecRen=L.canvas({pane:'vecPane',padding:0.3});
     var grp=L.layerGroup(),labels=[];
     lvs.forEach(function(lv){
@@ -2736,8 +2775,8 @@ function vecLoad(){
       for(var i=Math.floor(step/2);i<sg.length&&placed<4;i+=step,placed++){var q=sg[i];labels.push([lv,(q[0][0]+q[1][0])/2,(q[0][1]+q[1][1])/2]);}
     });
     if(z>=11)labels.slice(0,140).forEach(function(q){grp.addLayer(L.marker([q[1],q[2]],{pane:'vecPane',interactive:false,keyboard:false,icon:L.divIcon({className:'dp-lab',html:q[0],iconSize:[26,14]})}));});
-    if(vecGrp)map.removeLayer(vecGrp);vecGrp=grp.addTo(map);vecFail=0;
-  }).catch(function(e){if(e&&e.name==='AbortError')return;if(!vecFail++)toast('Plastnice: '+(e&&e.message?e.message:'napaka')+' (WCS)');});
+    if(vecGrp)map.removeLayer(vecGrp);vecGrp=grp.addTo(map);vecFail=0;setStat('Plastnice: '+lvs.length+' ravni, '+labels.length+' oznak');
+  }).catch(function(e){if(e&&e.name==='AbortError')return;setStat('Plastnice: napaka — '+(e&&e.message?e.message:String(e)).slice(0,220));});
 }
 function wire(){
   [].forEach.call(document.querySelectorAll('.lay-b'),function(b){b.addEventListener('click',function(){setMode(b.getAttribute('data-m'));});});
